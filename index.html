@@ -176,34 +176,15 @@
     let trackIndex = 0;
     let musicPlaying = true;
 
-    // How many photos ahead to download (keeps bandwidth free for the music)
-    const PRELOAD_AHEAD = 3;
-
-    // Create image elements up front, but only download them when needed
+    // Pre-create image elements for smooth crossfades
     const slides = IMAGES.map((src, i) => {
       const img = document.createElement("img");
-      img.dataset.src = src;
+      img.src = src;
       img.alt = `Slide ${i + 1}`;
-      img.decoding = "async";
       img.className = i === 0 ? "slide active" : "slide";
       stage.appendChild(img);
       return img;
     });
-
-    function loadSlide(i) {
-      if (i < 0 || i >= slides.length) return;
-      const img = slides[i];
-      if (img.dataset.src && !img.getAttribute("src")) {
-        img.src = img.dataset.src;
-      }
-    }
-
-    function preloadAround(index) {
-      loadSlide(index - 1);
-      for (let k = 0; k <= PRELOAD_AHEAD; k++) loadSlide(index + k);
-    }
-
-    preloadAround(0);
 
     function showSlide(index) {
       if (!slides.length) return;
@@ -212,7 +193,6 @@
       if (next === currentIndex) return;
       slides[currentIndex].classList.remove("active");
       currentIndex = next;
-      preloadAround(currentIndex);
       slides[currentIndex].classList.add("active");
       counter.textContent = `${currentIndex + 1} / ${slides.length}`;
       startTime = performance.now();
