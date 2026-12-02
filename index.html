@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Photo Slideshow</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #0b0b0d;
+      color: #fff;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      opacity: 0;
+      transition: opacity 1s ease-in-out;
+      pointer-events: none;
+    }
+
+    .slide.active {
+      opacity: 1;
+    }
+
+    /* Progress bar along top */
+    #progress-track {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 3px;
+      background: rgba(255, 255, 255, 0.15);
+      z-index: 20;
+    }
+
+    #progress-bar {
+      height: 100%;
+      width: 0%;
+      background: rgba(255, 255, 255, 0.85);
+    }
+
+    /* Subtle HUD controls that fade out when idle */
+    #hud {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(20, 20, 24, 0.72);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      z-index: 20;
+      transition: opacity 0.4s ease;
+    }
+
+    #hud.hidden { opacity: 0; pointer-events: none; }
+
+    .divider {
+      width: 1px;
+      height: 16px;
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    button {
+      background: none;
+      border: none;
+      color: #fff;
+      font-size: 13px;
+      cursor: pointer;
+      padding: 5px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+
+    button:hover { background: rgba(255, 255, 255, 0.15); }
+
+    #counter, #trackLabel {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.78);
+      text-align: center;
+    }
+
+    #counter { min-width: 44px; }
+
+    #trackLabel {
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="progress-track"><div id="progress-bar"></div></div>
+  <div id="stage"></div>
+  <audio id="bgMusic" preload="auto"></audio>
+
+  <div id="hud">
+    <button id="prevBtn" title="Previous Slide (Left Arrow)">&#9664;</button>
+    <button id="toggleBtn" title="Pause/Play Slideshow (Space)">Pause</button>
+    <span id="counter">1 / 1</span>
+    <button id="nextBtn" title="Next Slide (Right Arrow)">&#9654;</button>
+
+    <span class="divider"></span>
+
+    <button id="musicBtn" title="Toggle Music">Music: Off</button>
+    <button id="nextTrackBtn" title="Next Track">Next Song</button>
+    <span id="trackLabel">No track</span>
+  </div>
+
+  <script>
+    // 1. LIST YOUR IMAGE FILENAMES HERE (relative to index.html)
+    // Photos run from 002.jpg through 120.jpg
+    const FIRST_PHOTO = 2;
+    const LAST_PHOTO = 120;
+    const IMAGES = Array.from(
+      { length: LAST_PHOTO - FIRST_PHOTO + 1 },
+      (_, i) => `photos/${String(FIRST_PHOTO + i).padStart(3, "0")}.jpg`
+    );
+
+    // 2. LIST YOUR MP3 FILENAMES IN THE music/ FOLDER
+    const TRACKS = [
+      "music/My Way.mp3",
+      "music/You Raise Me Up.mp3",
+      "music/A Gentleman's Excuse Me.mp3",
+      "music/Lichtje Branden.mp3",
+      "music/Sorry.mp3",
+      "music/Jonathan.mp3"
+    ];
+
+    // 3. TIME PER SLIDE IN MILLISECONDS (4000 = 4 seconds)
+    const SLIDE_DURATION = 7000;
+
+    const stage = document.getElementById("stage");
+    const progressBar = document.getElementById("progress-bar");
+    const counter = document.getElementById("counter");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const hud = document.getElementById("hud");
+
+    const bgMusic = document.getElementById("bgMusic");
+    const musicBtn = document.getElementById("musicBtn");
+    const nextTrackBtn = document.getElementById("nextTrackBtn");
+    const trackLabel = document.getElementById("trackLabel");
+
+    let currentIndex = 0;
+    let isPlaying = true;
+    let startTime = performance.now();
+    let elapsedBeforePause = 0;
+    let hudTimeout;
+
+    let trackIndex = 0;
+    let musicPlaying = true;
+
+    // Pre-create image elements for smooth crossfades
+    const slides = IMAGES.map((src, i) => {
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = `Slide ${i + 1}`;
+      img.className = i === 0 ? "slide active" : "slide";
+      stage.appendChild(img);
+      return img;
+    });
+
+    function showSlide(index) {
+      if (!slides.length) return;
+      // No looping: clamp to the first/last slide
+      const next = Math.max(0, Math.min(index, slides.length - 1));
+      if (next === currentIndex) return;
+      slides[currentIndex].classList.remove("active");
+      currentIndex = next;
+      slides[currentIndex].classList.add("active");
+      counter.textContent = `${currentIndex + 1} / ${slides.length}`;
+      startTime = performance.now();
+      elapsedBeforePause = 0;
+
+      if (currentIndex === slides.length - 1) {
+        // Reached the final photo: stop here
+        isPlaying = false;
+        toggleBtn.textContent = "End";
+        progressBar.style.width = "100%";
+      } else {
+        progressBar.style.width = "0%";
+        if (toggleBtn.textContent === "End") toggleBtn.textContent = "Play";
+      }
+    }
+
+    function togglePlay() {
+      if (currentIndex === slides.length - 1) return; // finished, nothing to resume
+      isPlaying = !isPlaying;
+      toggleBtn.textContent = isPlaying ? "Pause" : "Play";
+      if (isPlaying) {
+        startTime = performance.now() - elapsedBeforePause;
+      } else {
+        elapsedBeforePause = performance.now() - startTime;
+      }
+    }
+
+    function tick(now) {
+      if (isPlaying && slides.length > 1) {
+        const elapsed = now - startTime;
+        const pct = Math.min((elapsed / SLIDE_DURATION) * 100, 100);
+        progressBar.style.width = pct + "%";
+        if (elapsed >= SLIDE_DURATION) {
+          showSlide(currentIndex + 1);
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+
+    // Playlist logic
+    function formatTrackName(path) {
+      const raw = path.split("/").pop() || path;
+      return raw.replace(/\.mp3$/i, "").replace(/[-_]+/g, " ");
+    }
+
+    function loadTrack(index, autoplay = false) {
+      if (!TRACKS.length) {
+        trackLabel.textContent = "No music";
+        musicBtn.disabled = true;
+        nextTrackBtn.disabled = true;
+        return;
+      }
+      trackIndex = (index + TRACKS.length) % TRACKS.length;
+      bgMusic.src = encodeURI(TRACKS[trackIndex]);
+      trackLabel.textContent = formatTrackName(TRACKS[trackIndex]);
+      if (autoplay) {
+        playMusic();
+      }
+    }
+
+    function updateMusicUI() {
+      musicBtn.textContent = musicPlaying ? "Music: On" : "Music: Off";
+    }
+
+    async function playMusic() {
+      if (!TRACKS.length) return false;
+      try {
+        await bgMusic.play();
+        musicPlaying = true;
+        updateMusicUI();
+        return true;
+      } catch (err) {
+        musicPlaying = false;
+        updateMusicUI();
+        return false;
+      }
+    }
+
+    function pauseMusic() {
+      bgMusic.pause();
+      musicPlaying = false;
+      updateMusicUI();
+    }
+
+    async function toggleMusic() {
+      if (musicPlaying) {
+        pauseMusic();
+      } else {
+        await playMusic();
+      }
+    }
+
+    bgMusic.addEventListener("ended", () => {
+      loadTrack(trackIndex + 1, true);
+    });
+
+    // If a file is missing or can't be decoded, skip to the next track
+    bgMusic.addEventListener("error", () => {
+      if (TRACKS.length > 1 && musicPlaying) {
+        loadTrack(trackIndex + 1, true);
+      }
+    });
+
+    // Slide Controls & Shortcuts
+    document.getElementById("prevBtn").onclick = () => showSlide(currentIndex - 1);
+    document.getElementById("nextBtn").onclick = () => showSlide(currentIndex + 1);
+    toggleBtn.onclick = togglePlay;
+    musicBtn.onclick = toggleMusic;
+    nextTrackBtn.onclick = () => loadTrack(trackIndex + 1, musicPlaying);
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight") showSlide(currentIndex + 1);
+      if (e.key === "ArrowLeft") showSlide(currentIndex - 1);
+      if (e.key === " ") { e.preventDefault(); togglePlay(); }
+      revealHud();
+    });
+
+    // Touch swipe support for mobile viewers
+    let touchStartX = 0;
+    document.addEventListener("touchstart", (e) => {
+      touchStartX = e.changedTouches[0].screenX;
+      revealHud();
+    }, { passive: true });
+
+    document.addEventListener("touchend", (e) => {
+      const diff = e.changedTouches[0].screenX - touchStartX;
+      if (Math.abs(diff) > 40) {
+        showSlide(diff < 0 ? currentIndex + 1 : currentIndex - 1);
+      }
+    }, { passive: true });
+
+    // Auto-hide HUD after 2.5 seconds of inactivity
+    function revealHud() {
+      hud.classList.remove("hidden");
+      clearTimeout(hudTimeout);
+      hudTimeout = setTimeout(() => hud.classList.add("hidden"), 2500);
+    }
+    document.addEventListener("mousemove", revealHud);
+
+    // Initialize immediately on load
+    counter.textContent = slides.length ? `1 / ${slides.length}` : "0 / 0";
+    loadTrack(0, false);
+    playMusic().then((started) => {
+      if (!started && TRACKS.length) {
+        // Browsers block autoplay; start music on the first click/tap/key press
+        const startOnFirstInteract = () => {
+          if (!musicPlaying) {
+            playMusic();
+          }
+        };
+        document.addEventListener("pointerdown", startOnFirstInteract, { once: true });
+        document.addEventListener("keydown", startOnFirstInteract, { once: true });
+      }
+    });
+
+    revealHud();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
